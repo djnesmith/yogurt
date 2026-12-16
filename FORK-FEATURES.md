@@ -2,8 +2,8 @@ Read this before merging upstream. Every item must still work after the merge.
 
 # Fork features
 
-What the `djnesmith` branch changes in `FrigadeHQ/yogurt`. Base upstream commit: `9d0a322e`
-(`v0.3.120-13-g9d0a322e`, 2026-12-15). The list comes from `git log upstream/main..djnesmith`.
+What the `djnesmith` branch changes in `FrigadeHQ/yogurt`. Last synced with upstream
+`4c4bcb78` (`v0.3.121`, merged 2026-12-16). Merge upstream in, never rebase. The list comes from `git log upstream/main..djnesmith`.
 Every new fork change adds its entry here in the same commit.
 
 No app source changes: signing and the updater are set by build commands, and `.gitignore` gains one line (section 3).
