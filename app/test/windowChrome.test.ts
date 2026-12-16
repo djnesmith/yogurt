@@ -25,6 +25,16 @@ it('a Mac keeps its inset traffic lights and native glass, exactly as before', (
   expect(windowChrome('darwin', true)).toMatchObject({ backgroundColor: '#1B1B1D' })
 })
 
+// Windows and Linux too: their buttons sit over the top right of the 52px bar, and Settings' close button went under them
+it('Settings starts below the window buttons, which the system draws above the page on every computer', () => {
+  const css = readFileSync(new URL('../src/renderer/src/setup.css', import.meta.url), 'utf8')
+  const rule = css.match(/^:root:not\(\[data-fullscreen\]\) \.settings-modal\.app-modal \{([^}]+)\}/m)![1]
+  expect(rule).toContain('top:max(50%,calc(52px + var(--settings-height) / 2))')
+  expect(titleBarOverlay(false).height).toBe(52)
+  // the buttons are 14px tall from their top edge
+  expect(windowChrome('darwin', false).trafficLightPosition!.y + 14).toBeLessThan(52)
+})
+
 it('Windows and Linux: no title or menu bar; the system draws its window buttons over the top right, in the sidebar colours', () => {
   for (const os of ['win32', 'linux']) {
     expect(windowChrome(os, false)).toEqual({ titleBarStyle: 'hidden', titleBarOverlay: { color: '#F3F3F3', symbolColor: '#29292C', height: 52 }, autoHideMenuBar: true, backgroundColor: '#F3F3F3' })

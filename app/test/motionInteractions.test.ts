@@ -9,6 +9,7 @@ import { App } from '../src/renderer/src/App'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createElement, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { useDialogFocus } from '../src/renderer/src/useDialogFocus'
+import { meetingLayout } from '../src/renderer/src/meetingLayout'
 import { useMeetingDateJump } from '../src/renderer/src/meetingDateJump'
 import { useSearchRecents } from '../src/renderer/src/useSearchRecents'
 import { Search } from '../src/renderer/src/components/Search'
@@ -27,6 +28,7 @@ import { NoteDate } from '../src/renderer/src/components/NoteDate'
 import { InlineError } from '../src/renderer/src/components/InlineError'
 import { Agenda } from '../src/renderer/src/components/Agenda'
 import { FinishSetup } from '../src/renderer/src/components/FinishSetup'
+import { Onboarding } from '../src/renderer/src/screens/Onboarding'
 
 vi.mock('react', async original => ({
   ...await original<typeof import('react')>(), useState: vi.fn(), useRef: vi.fn(), useEffect: vi.fn(), useLayoutEffect: vi.fn(),
@@ -94,6 +96,76 @@ it.each(['nav-home', 'nav-chat'])('allows Record immediately after Stop then %s,
     expect(click.stopPropagation).not.toHaveBeenCalled()
     expect(stop).toHaveBeenCalledExactlyOnceWith('first')
   } finally { cleanup?.(); clock.mockRestore() }
+})
+
+async function dictationSetup() {
+  const set = vi.fn(async () => ({ on: true, taken: false }))
+  const dismiss = vi.fn(async () => {})
+  vi.stubGlobal('window', { addEventListener() {}, yogurt: { dictation: { settings: async () => ({ on: false }), set, dismiss } } })
+  // Hold the page change so we can inspect the page the browser is about to capture.
+  const transition = vi.fn((_update: () => void) => ({ ready: Promise.resolve(), finished: Promise.resolve(), skipTransition() {} }))
+  vi.stubGlobal('document', { documentElement: { dataset: {} }, startViewTransition: transition })
+  const plan = { intro: false, steps: [], dictation: true, finish: true }
+  const screen = renderer(() => Onboarding({ plan, state: { phase: 'ready', fraction: 1 }, onDone() {} }))
+  screen()
+  for (const [effect] of vi.mocked(useEffect).mock.calls) effect()
+  await Promise.resolve()
+  // Each visit has its own local state and reads the latest settings from Onboarding.
+  function visit(name: 'Dictation' | 'Ready') {
+    let step: ReactElement<any>
+    const draw = renderer(() => {
+      const page = (step.type as Function)(step.props)
+      return page.type(page.props)
+    })
+    return () => { step = find(screen(), name); return draw() }
+  }
+  return { set, dismiss, transition, visit, draw: visit('Dictation') }
+}
+
+it('goes straight from Turn on to the last page and shows On only after Back', async () => {
+  const { set, transition, visit, draw } = await dictationSetup()
+  find(draw(), 'dictation-turn-on').props.onClick()
+  await Promise.resolve()
+  expect(set).toHaveBeenCalledExactlyOnceWith({ on: true })
+  expect(transition).toHaveBeenCalledOnce()
+  const leaving = draw()
+  expect(find(leaving, 'dictation-turn-on').props.children).toBe('Turn on')
+  expect(find(leaving, 'dictation-later').props.children).toBe('Not now')
+  expect(() => find(leaving, 'dictation-on')).toThrow('Missing dictation-on')
+  expect(() => find(leaving, 'dictation-continue')).toThrow('Missing dictation-continue')
+  transition.mock.calls[0][0]()
+  const ready = visit('Ready')()
+  find(ready, 'BackButton').props.onClick()
+  transition.mock.calls[1][0]()
+  const returned = visit('Dictation')()
+  expect(find(returned, 'dictation-continue').props.children).toBe('Continue')
+  expect(find(returned, 'dictation-on')).toBeDefined()
+})
+
+it.each(['turn-on', 'later'])('allows dictation-%s after a failed save without advancing early', async action => {
+  const { set, dismiss, transition, draw } = await dictationSetup()
+  set.mockRejectedValueOnce(new Error('save failed'))
+  find(draw(), 'dictation-turn-on').props.onClick()
+  await Promise.resolve()
+  expect(transition).not.toHaveBeenCalled()
+  const failed = draw()
+  expect(find(failed, 'dictation-turn-on').props.disabled).toBe(false)
+  expect(find(failed, 'dictation-later').props.disabled).toBe(false)
+  find(failed, 'dictation-' + action).props.onClick()
+  await Promise.resolve()
+  if (action === 'later') expect(dismiss).toHaveBeenCalledOnce()
+  else expect(set).toHaveBeenCalledTimes(2)
+  expect(transition).toHaveBeenCalledOnce()
+})
+
+it('stays on dictation to pick another shortcut when the shortcut is taken', async () => {
+  const { set, transition, draw } = await dictationSetup()
+  set.mockResolvedValueOnce({ on: true, taken: true })
+  find(draw(), 'dictation-turn-on').props.onClick()
+  await Promise.resolve()
+  expect(transition).not.toHaveBeenCalled()
+  expect(find(draw(), 'ShortcutSetting').props.s.taken).toBe(true)
+  expect(find(draw(), 'dictation-continue')).toBeDefined()
 })
 
 it.each(['en', 'ar'] as const)('shows the Rocket and updates the remaining setup count (%s)', async locale => {
@@ -252,7 +324,8 @@ it.each(['ltr', 'rtl'])('tracks only the captured pointer and saves the last wid
   const tree = render()
   const gap = { dataset: {}, style: { setProperty: vi.fn() } }
   find(tree, 'workspace-sidebar-gap').props.ref.current = gap
-  const cleanup = vi.mocked(useLayoutEffect).mock.calls.at(-1)![0]() as () => void
+  const cleanups = vi.mocked(useLayoutEffect).mock.calls.map(([run]) => run())
+  const cleanup = () => cleanups.forEach(stop => stop?.())
   const edge = Object.assign(new EventTarget(), {
     ariaValueNow: '300', matches: () => dir === 'rtl', focus: vi.fn(),
     setPointerCapture: vi.fn(), hasPointerCapture: () => true, releasePointerCapture: vi.fn(),
@@ -854,16 +927,17 @@ it.each([0, 3200])('returns a scrolled list to zero and leaves focus alone if al
   vi.stubGlobal('window', { matchMedia: () => ({ matches: true }) })
   const heading = { focus: vi.fn() }
   const root = Object.assign(new EventTarget(), { scrollTop, clientHeight: 500, scrollHeight: 3700, querySelector: vi.fn(() => heading) })
-  const next = vi.fn()
+  const reveal = vi.fn()
   renderer(() => {
     useMeetingDateJump({ at: new Date(2026, 11, 12).getTime() }, {
-      cards: [{ startedAt: new Date(2026, 10, 20).getTime() }], root: root as unknown as HTMLElement, more: true, failed: 'page', next,
+      layout: meetingLayout([{ id: 'm', at: new Date(2026, 10, 20).getTime(), title: 'Planning', summary: '' }], 800),
+      root: root as unknown as HTMLElement, span: { start: 0, end: 1 }, details: new Map(), reveal,
     }, true)
     return null
   })()
   for (const [effect] of vi.mocked(useLayoutEffect).mock.calls) effect()
   expect(root.scrollTop).toBe(0)
-  expect(next).not.toHaveBeenCalled()
+  expect(reveal).toHaveBeenCalledTimes(scrollTop ? 1 : 0)
   if (scrollTop) expect(root.querySelector).toHaveBeenCalledWith('h1')
   expect(heading.focus).toHaveBeenCalledTimes(scrollTop ? 1 : 0)
 })

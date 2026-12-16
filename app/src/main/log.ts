@@ -2,6 +2,45 @@ import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from 'nod
 import { dirname } from 'node:path'
 import { inspect } from 'node:util'
 
+/** the slowest synchronous work since the watcher last looked, so a stall can say what it was */
+let slowest: { what: string; ms: number } | undefined
+export function noteSlow(what: string, ms: number) { if (ms >= 20 && ms > (slowest?.ms ?? 0)) slowest = { what, ms } }
+
+const ms = (n: number) => `${Math.round(n).toLocaleString('en-US')} ms`
+/** this thread's processor time, not the whole process's (Chromium's own threads would hide an idle main thread) */
+const threadCpuMs = () => { const u = process.threadCpuUsage?.() ?? process.cpuUsage(); return (u.user + u.system) / 1000 }
+
+/**
+ * Measure how late the event loop runs a timer. Start fresh after a stall or system sleep. A late timer is only a freeze
+ * when the thread was busy (processor time) or stuck in named work or paging; otherwise macOS held it back (App Nap).
+ */
+export function watchMainThread(activity: () => string, o = { cpuMs: threadCpuMs, faults: () => process.resourceUsage().majorPageFault }) {
+  const interval = 50
+  let due: number | undefined = performance.now() + interval
+  let cpu = o.cpuMs(), faults = o.faults()
+  const timer = setInterval(() => {
+    const work = slowest
+    slowest = undefined
+    const usedCpu = o.cpuMs() - cpu, paged = o.faults() - faults
+    cpu += usedCpu; faults += paged
+    if (due === undefined) return
+    const now = performance.now(), late = now - due
+    due = now + interval
+    if (late <= 200) return
+    if (usedCpu < late / 2 && (work?.ms ?? 0) < late / 2 && paged < 100) {
+      console.info('STALL', `timers ran ${ms(late)} late while the main thread was idle (cpu ${ms(usedCpu)}): held back by the system, not a freeze`, activity())
+    } else {
+      console.warn('STALL', `main thread blocked ${ms(late)} (cpu ${ms(usedCpu)})${paged >= 100 ? `, ${paged} pages read back from disk` : ''}${work ? `; slowest: ${work.what} ${ms(work.ms)}` : ''}`, activity())
+    }
+  }, interval)
+  timer.unref()
+  return {
+    suspend: () => { due = undefined },
+    resume: () => { due = performance.now() + interval },
+    stop: () => clearInterval(timer),
+  }
+}
+
 /** One line per message: time, level, then the message (errors with their stack). */
 export function logLine(level: string, args: unknown[], at = new Date()): string {
   return `${at.toISOString()} ${level} ${args.map((a) => (typeof a === 'string' ? a : a instanceof Error ? a.stack ?? String(a) : inspect(a, { depth: 3 }))).join(' ')}\n`

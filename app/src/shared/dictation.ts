@@ -89,6 +89,9 @@ export const DICTATION_SHORTCUTS: Readonly<Record<string, readonly string[]>> = 
 
 /** Dictation runs on Mac and Windows; Linux is not supported */
 export const dictationAvailable = (platform: string): boolean => platform === 'darwin' || platform === 'win32'
+/** Still to be asked: dictation works here, isn't on, and was never turned on or put off (the first run's page, then the sidebar card) */
+export const dictationUnanswered = (s: { dictation?: { on?: boolean }; dictationPromptHidden?: boolean }, platform: string): boolean =>
+  dictationAvailable(platform) && s.dictation?.on !== true && !s.dictationPromptHidden
 
 // Stored shortcuts may use native modifier names while the picker uses CommandOrControl.
 function shortcutKeys(value: string, mac: boolean): string[] {
@@ -161,4 +164,17 @@ export function shortcutLabel(accel: string, mac: boolean): string {
 export function heldKeys(accel: string, mac: boolean): string {
   const names: Record<string, string> = { CommandOrControl: mac ? 'cmd' : 'ctrl', Command: 'cmd', Control: 'ctrl', Alt: 'alt', Shift: 'shift', Super: 'win' }
   return accel.split('+').flatMap((k) => names[k] ?? []).join(',')
+}
+
+type Area = { x: number; y: number; width: number; height: number }
+/**
+ * Where the pill window goes: bottom centre of the work area, a little above its edge (the capsule's 38 px offset, less
+ * 4 px of transparent inset). Once dragged it keeps that centre and bottom as it grows, inside the same work area, until
+ * the next dictation puts it back.
+ */
+export function pillBounds(area: Area, width: number, height: number, anchor?: { x: number; bottom: number }): Area {
+  const x = anchor ? anchor.x - width / 2 : area.x + (area.width - width) / 2
+  const y = anchor ? anchor.bottom - height : area.y + area.height - height - 34
+  const clamp = (v: number, lo: number, hi: number) => Math.round(Math.min(Math.max(v, lo), Math.max(lo, hi)))
+  return { x: clamp(x, area.x, area.x + area.width - width), y: clamp(y, area.y, area.y + area.height - height), width, height }
 }
