@@ -2094,14 +2094,17 @@ it('collapses expanded results for a new search and each new button opening', as
 })
 
 
-it.each([false, true])('uses a ghost scope button only for All meetings (panel: %s)', panel => {
+it.each([false, true])('shows the scope button with and without a selection, and Clear only with one (panel: %s)', panel => {
   const c = mentionComposer(panel)
   const scope = () => find(c.render(), 'ask-scope').props
-  expect(scope().className.split(' ')).not.toContain('ghost-btn')
+  // one selection: the same name for assistive technology, and its full title on hover since the label may be cut short
+  expect(scope()).toMatchObject({ 'data-testid': 'ask-scope', 'aria-label': 'Choose meetings or folders', title: 'Already attached' })
   expect(find(c.render(), 'ask-scope-clear').props['aria-label']).toBe('Clear meetings')
+  c.initial.chips = [...c.initial.chips, { kind: 'folder', id: 'folder', title: 'Planning' }]
+  expect(scope()).toMatchObject({ 'aria-label': 'Choose meetings or folders · Already attached and 1 more', title: 'Already attached\nPlanning' })
   c.initial.chips = []
-  expect(scope()['aria-label']).toBe('Choose meetings or folders')
-  expect(scope().className.split(' ')).toContain('ghost-btn')
+  expect(scope()).toMatchObject({ 'data-testid': 'ask-scope', 'aria-label': 'Choose meetings or folders', title: 'Choose meetings or folders' })
+  expect(() => find(c.render(), 'ask-scope-clear')).toThrow('Missing')
 })
 
 it.each([0, 1, 2, 5])('labels a scope of %s items without truncating its count', count => {
@@ -2110,7 +2113,8 @@ it.each([0, 1, 2, 5])('labels a scope of %s items without truncating its count',
   expect(label.name).toBe(count ? chips[0].title.trim() : 'All meetings')
   expect(label.others).toBe(count > 1 ? `and ${count - 1} more` : '')
   const contents = AskContext({ chips })
-  expect(find(contents, 'ask-scope-name').props.children).toBe(label.name)
+  // a title written the other way from the interface still loses its end, not its start, when it is cut short
+  expect(find(contents, 'ask-scope-name').props).toMatchObject({ dir: 'auto', children: label.name })
   if (count > 1) expect(find(contents, 'ask-scope-others').props.children[1].props).toMatchObject({ dir: 'ltr', children: `+${count - 1}` })
 })
 
@@ -3160,6 +3164,28 @@ it('only labels a responsive button while its text is hidden and preserves its a
   cleanup?.(); expect(disconnect).toHaveBeenCalledOnce()
 })
 
+it('says why a control stands still in place of its name, also while its text shows, and preserves its action', () => {
+  let measure!: () => void, visible = true
+  const click = vi.fn(), child = createElement('button', { 'aria-label': 'Stop summarizing', onClick: click }, createElement('span', null, 'Waiting'))
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { measure = callback }
+    observe() {}
+    disconnect() {}
+  })
+  const draw = renderer(() => ActionTooltip({ children: child, visibleText: 'span', label: 'Waiting for dictation to finish' }))
+  const tree = draw() as ReactElement<any>
+  tree.props.children[0].props.ref({ querySelector: () => ({ getBoundingClientRect: () => ({ width: visible ? 60 : 1, height: visible ? 20 : 1 }) }) })
+  const cleanup = vi.mocked(useLayoutEffect).mock.calls[0][0]()
+  for (const shown of [true, false]) {
+    visible = shown; measure()
+    expect((draw() as ReactElement<any>).props.disabled).toBe(false)
+    expect(find(draw(), 'ActionTooltipPopup').props.label).toBe('Waiting for dictation to finish')
+  }
+  ;(draw() as ReactElement<any>).props.children[0].props.render.props.onClick()
+  expect(click).toHaveBeenCalledOnce()
+  cleanup?.()
+})
+
 it('uses the default tooltip portal outside a native dialog and keeps dialog labels inside it', () => {
   const draw = renderer(() => ActionTooltip({ children: createElement('button', { 'aria-label': 'Close' }) }))
   expect(find(draw(), 'ActionTooltipPopup').props.container).toBeUndefined()
@@ -3235,7 +3261,7 @@ it('opens every detail page in its owning section and keeps existing deep links 
   const { Settings } = await import('../src/renderer/src/screens/Settings')
   const { settingsDetails, settingsDetailRoute, isAppRoute } = await import('../src/shared/routes')
   const { sectionFor, detailFor } = await import('../src/renderer/src/settingsSections')
-  vi.stubGlobal('window', { yogurt: { capabilities: { calendar: true }, os: 'darwin', phone: true, nav: { go: vi.fn() } } })
+  vi.stubGlobal('window', { yogurt: { capabilities: { calendar: true }, os: 'darwin', nav: { go: vi.fn() } } })
   for (const [detail, owners] of Object.entries(settingsDetails)) for (const owner of owners) {
     const route = settingsDetailRoute(owner, detail as import('../src/shared/routes').SettingsDetail)
     const focus = route.slice('/settings/'.length)
@@ -3448,7 +3474,7 @@ it('keeps replacement edit actions visible and leaves resting row actions keyboa
 
 it('keeps inline phone settings hidden when the companion service is unavailable', async () => {
   const { PhoneSettings } = await import('../src/renderer/src/components/PhoneSettings')
-  vi.stubGlobal('window', { yogurt: { phone: true, companion: { status: async () => null, onStatus: () => () => {} } } })
+  vi.stubGlobal('window', { yogurt: { companion: { status: async () => null, onStatus: () => () => {} } } })
   const link = PhoneSettings() as ReactElement<any>
   const draw = renderer(() => (link.type as Function)(link.props))
   expect(find(draw(), 'phone-pair').props.disabled).toBe(true)

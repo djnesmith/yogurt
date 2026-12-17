@@ -30,6 +30,8 @@ import { useMeetingWindow, type MeetingWindow } from '../useMeetingWindow'
 
 const PAGE = 40
 const loadedRanges = new Map<string, MeetingRange>()
+// The last list read stays for this app session. Coming back shows it at once, where it was left, and the read that follows updates it in place.
+const lastLists = new Map<string, { cards: MeetingCard[]; rows?: RailRow[]; more: boolean }>()
 
 /** The saved meetings list; the workspace owns the calendar beside it. */
 export function Home({ open, openSearch, openFolder, agendaJump, searching, onCalendarGone }: {
@@ -95,13 +97,15 @@ export function LibraryEmpty({ testId, icon, title, description, retry, children
  * provides the whole scroll range, independently of any card request in flight.
  * Folders keep their ordinary next-page control and scroll memory. */
 export function usePastNotes(folder?: string, enabled = true) {
-  const [cards, setCards] = useState<MeetingCard[]>()
-  const [rows, setRows] = useState<RailRow[]>()
-  const [more, setMore] = useState(false)
+  const memoryKey = folder ? `folder/${folder}` : 'meetings'
+  const last = lastLists.get(memoryKey)
+  const [cards, setCards] = useState(last?.cards)
+  const [rows, setRows] = useState(last?.rows)
+  const [more, setMore] = useState(last?.more ?? false)
   const [failed, setFailed] = useState(false)
   const [root, setRoot] = useState<HTMLDivElement | null>(null)
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null)
-  const memoryKey = folder ? `folder/${folder}` : 'meetings'
+  useEffect(() => { if (cards) lastLists.set(memoryKey, { cards, rows, more }) }, [memoryKey, cards, rows, more])
   const scroll = useScrollMemory<HTMLDivElement>(memoryKey, !!cards)
   const animateRows = useMeetingRowMotion(scroll, memoryKey)
   const attachRoot = useCallback((el: HTMLDivElement | null) => { scroll.current = el; setRoot(el) }, [scroll])
@@ -357,9 +361,9 @@ export function PastCard({ c, onOpen, openFolder, openFolders, when, fixed, me, 
       {!loading && (when || status) && <span className="meeting-meta row-swap-meta">
         {when ? <span className="whitespace-nowrap">{when}</span> : recording ? <span className="meeting-live-label">
           <span className="meeting-live" data-kind="recording" aria-hidden={!!c.paused}><Circle size={6} fill="currentColor" />{t('Recording')}</span>
-          <span className="meeting-live" data-kind="paused" aria-hidden={!c.paused}><Pause size={12} fill="currentColor" />{t('Paused')}</span>
-        </span> : status && <span className="meeting-live" data-kind={status.kind}>
-          {status.kind === 'working' && (status.active ? <Loader size={15} /> : <Circle size={6} fill="currentColor" />)}
+          <span className="meeting-live" data-kind="paused" aria-hidden={!c.paused}><Pause size={10} fill="currentColor" strokeWidth={0} />{t('Paused')}</span>
+        </span> : status && <span className="meeting-live" data-kind={status.kind} title={status.reason}>
+          {status.kind === 'working' && (status.active ? <Loader size={12} /> : <Circle size={6} fill="currentColor" />)}
           {status.label}
         </span>}
       </span>}

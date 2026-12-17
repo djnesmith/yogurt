@@ -724,6 +724,7 @@
   "Transcribing…": "Transkriberer…",
   "Waiting for the speech model": "Venter på talemodellen",
   "Waiting for recording to stop": "Venter på at opptaket skal stoppe",
+  "Waiting for dictation to finish": "Venter på at dikteringen skal bli ferdig",
   "This audio format is not supported.": "Dette lydformatet støttes ikke.",
   "Yogurt couldn't read this audio file.": "Yogurt kunne ikke lese denne lydfilen.",
   "Yogurt couldn't transcribe this file.": "Yogurt kunne ikke transkribere denne filen.",
@@ -1253,5 +1254,6 @@
   "In {settings}, set the Globe key to “Do Nothing”.": "Velg «Ikke gjør noe» for globustasten i {settings}.",
   "Keyboard settings": "tastaturinnstillingene",
   "Turn on Yogurt": "Slå på Yogurt",
-  "If it’s missing, drag the icon into the list.": "Hvis Yogurt mangler, drar du ikonet inn i listen."
+  "If it’s missing, drag the icon into the list.": "Hvis Yogurt mangler, drar du ikonet inn i listen.",
+  "If your iPhone doesn't find this computer, make this Wi-Fi a private network in Windows settings, and allow Yogurt through Windows Firewall.": "Hvis iPhonen din ikke finner denne datamaskinen, gjør dette Wi-Fi-nettet til et privat nettverk i Windows-innstillingene, og slipp Yogurt gjennom Windows-brannmuren."
 }

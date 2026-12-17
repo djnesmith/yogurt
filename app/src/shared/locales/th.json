@@ -682,6 +682,7 @@
   "Transcribing…": "กำลังถอดเสียง…",
   "Waiting for the speech model": "กำลังรอโมเดลเสียงพูด",
   "Waiting for recording to stop": "กำลังรอให้การบันทึกหยุดลง",
+  "Waiting for dictation to finish": "กำลังรอให้การป้อนตามคำบอกเสร็จสิ้น",
   "This audio format is not supported.": "ไม่รองรับรูปแบบเสียงนี้",
   "Yogurt couldn't read this audio file.": "Yogurt ไม่สามารถอ่านไฟล์เสียงนี้ได้",
   "Yogurt couldn't transcribe this file.": "Yogurt ไม่สามารถถอดเสียงไฟล์นี้ได้",
@@ -1175,5 +1176,6 @@
   "In {settings}, set the Globe key to “Do Nothing”.": "ใน{settings} ให้เลือก “ไม่ต้องทำอะไร” สำหรับปุ่มลูกโลก",
   "Keyboard settings": "การตั้งค่าแป้นพิมพ์",
   "Turn on Yogurt": "เปิดใช้ Yogurt",
-  "If it’s missing, drag the icon into the list.": "หากไม่พบ ให้ลากไอคอนไปไว้ในรายการ"
+  "If it’s missing, drag the icon into the list.": "หากไม่พบ ให้ลากไอคอนไปไว้ในรายการ",
+  "If your iPhone doesn't find this computer, make this Wi-Fi a private network in Windows settings, and allow Yogurt through Windows Firewall.": "ถ้า iPhone ของคุณหาคอมพิวเตอร์เครื่องนี้ไม่เจอ ให้ตั้ง Wi-Fi นี้เป็นเครือข่ายส่วนตัวในการตั้งค่า Windows และอนุญาตให้ Yogurt ผ่านไฟร์วอลล์ของ Windows"
 }
