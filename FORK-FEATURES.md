@@ -6,7 +6,7 @@ What the `djnesmith` branch changes in `FrigadeHQ/yogurt`. Last synced with upst
 `578571e8` (`v0.3.122`, merged 2026-12-17). Merge upstream in, never rebase. The list comes from `git log upstream/main..djnesmith`.
 Every new fork change adds its entry here in the same commit.
 
-No app source changes: signing and the updater are set by build commands, and `.gitignore` gains one line (section 3).
+No app source changes: signing and the updater are set by build commands, `.gitignore` gains one line (section 3), and the iPhone project signs with David's team (section 4).
 
 Build (Apple Silicon). pnpm is run through npx because Node 26 has no corepack:
 
@@ -67,3 +67,27 @@ upstream builds over ours (`app/src/main/updates.ts`). It only runs when
 
 - Files: `.gitignore` (`/build/`, anchored so `app/build` stays tracked).
 - Check: after a build, `git status --short` doesn't list `build/`.
+
+## 4. iPhone app signs as David
+
+The iPhone app in `ios/` (with its Live Activity and Watch app) builds for David's team
+`CHJ32A2B4N` instead of upstream's `2JNSQVN3N8`. The bundle ids stay upstream's (`so.yogurt.ios`,
+`so.yogurt.ios.liveactivity`, `so.yogurt.ios.watchkitapp`). The app has no entitlements file, so
+it needs no app ids of its own: Xcode signs it with David's existing wildcard profile,
+"iOS Team Provisioning Profile: *". Pairing with the Mac app doesn't depend on the team or the id
+(Bonjour `_yogurt._tcp` plus a Noise_KK key exchange).
+
+- Files: `ios/project.yml` (`DEVELOPMENT_TEAM: CHJ32A2B4N`) and the generated
+  `ios/Yogurt.xcodeproj/project.pbxproj` (`DEVELOPMENT_TEAM = CHJ32A2B4N;`, twice). After a merge
+  conflict, keep ours and run `xcodegen --spec ios/project.yml`.
+- Build and install (iPhone unlocked, on the cable or the same Wi-Fi):
+
+```sh
+cd ios
+xcodebuild -project Yogurt.xcodeproj -scheme Yogurt -configuration Debug \
+  -destination 'id=<iPhone UDID>' -derivedDataPath ../build/ios-dd.noindex -allowProvisioningUpdates build
+xcrun devicectl device install app --device <iPhone UDID> \
+  ../build/ios-dd.noindex/Build/Products/Debug-iphoneos/Yogurt.app
+```
+
+- Check: `codesign -dv Yogurt.app` shows `Identifier=so.yogurt.ios` and `TeamIdentifier=CHJ32A2B4N`.
