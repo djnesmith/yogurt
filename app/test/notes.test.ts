@@ -137,6 +137,22 @@ describe('hookNotes', () => {
     expect(s.notes.view(s.m.id).status).toBe('done')
   })
 
+  it.each([true, false])('Stop during resumed voices reports whether a summary was cancelled (summary requested: %s)', async requested => {
+    const s = setup()
+    const info = vi.spyOn(console, 'info')
+    try {
+      let release!: () => void
+      const voices = new Promise<void>(resolve => { release = resolve })
+      const finished = s.notes.finishOff(s.m.id, voices, requested ? {} : undefined)
+      await s.notes.stop(s.m.id)
+      release()
+      await finished
+      expect(s.prompts).toEqual([])
+      expect(s.notes.view(s.m.id).status).toBe('stopped')
+      expect(info).toHaveBeenCalledWith('NOTES', `stop meeting=${s.m.id} by=user tail=done voices=cancelled summary=${requested ? 'cancelled' : 'not-requested'}`)
+    } finally { info.mockRestore() }
+  })
+
   it('stops a queued summary without deleting the meeting or preventing a later retry', async () => {
     let recording = true
     const s = setup({ recording: () => recording, smallMac: true })
@@ -209,6 +225,85 @@ describe('hookNotes', () => {
     expect(s.notes.view(s.m.id).status).toBe('done')
     expect(s.store.notes(s.m.id).enhanced).not.toContain('Late token')
     expect(s.store.notes(s.m.id).mine).toBe(before.mine)
+  })
+
+  it('revises the saved edit and leaves the other blocks and their spacing alone', async () => {
+    const replies = ['4', '- Ship Tuesday.']
+    const s = setup({ reply: () => replies.shift()! })
+    const first = '## Plan\r\n- Ship Tuesday  \r\n\r\n'
+    const last = '## Next steps\n- **You:** <mine>Check the final copy.</mine>\n'
+    s.notes.setEnhanced(s.m.id, first + '## Timing\n- My edited date.\n\n' + last)
+    await s.notes.writeAgain(s.m.id, '  Correct the date in Timing  ')
+    expect(s.prompts).toHaveLength(2)
+    expect(s.prompts[0]).toContain('We ship Tuesday.')
+    expect(s.prompts[0]).toContain('- ship tuesday')
+    expect(s.prompts[0]).toContain('- My edited date.')
+    expect(s.prompts[0]).toContain('Check the final copy.')
+    expect(s.prompts[0]).toContain('"Correct the date in Timing"')
+    expect(s.prompts[0]).toContain('Keep everything else word for word')
+    expect(s.store.notes(s.m.id)).toEqual({ mine: '- ship tuesday', enhanced: first + '## Timing\n- Ship Tuesday.\n\n' + last, edited: true })
+    expect(s.store.meeting(s.m.id)?.title).toBe(s.m.title)
+    expect(s.notes.view(s.m.id).status).toBe('done')
+  })
+
+  it('keeps showing the saved summary and ignores a late revision after Stop', async () => {
+    const s = setup()
+    const enhanced = '## Plan\n- Keep this.\n- And this.\n- Another point.\n'
+    s.notes.setEnhanced(s.m.id, enhanced)
+    let finish!: () => void
+    const chat = vi.spyOn(s.llm, 'chat').mockResolvedValueOnce('2, 3').mockResolvedValueOnce('- First change.').mockImplementationOnce(async (_, token) => {
+      token('- Partial')
+      await new Promise<void>(resolve => { finish = resolve })
+      token(' change.')
+      return '- Partial change.'
+    })
+    const run = s.notes.writeAgain(s.m.id, 'Shorten the first two bullets')
+    await until(() => expect(chat).toHaveBeenCalledTimes(3))
+    expect(s.notes.view(s.m.id)).toMatchObject({ status: 'writing', enhanced, draft: '' })
+    const stopped = s.notes.stop(s.m.id)
+    finish(); await stopped; await run
+    expect(chat).toHaveBeenCalledTimes(3)
+    expect(s.sent.every(v => !v.draft)).toBe(true)
+    expect(s.notes.view(s.m.id)).toMatchObject({ status: 'stopped', enhanced, edited: true })
+    expect(s.store.notes(s.m.id)).toMatchObject({ enhanced, edited: true })
+  })
+
+  it('keeps the saved text and the pending edit when the person edits during a revision', async () => {
+    const s = setup()
+    const enhanced = '## Plan\n- Original.'
+    s.notes.setEnhanced(s.m.id, enhanced)
+    vi.spyOn(s.llm, 'chat').mockResolvedValueOnce('2').mockImplementationOnce(async () => {
+      s.notes.setEnhanced(s.m.id, 'Concurrent edit.')
+      return '- Replacement.'
+    })
+    await s.notes.writeAgain(s.m.id, 'Clarify the plan')
+    expect(s.store.notes(s.m.id)).toMatchObject({ enhanced, edited: true })
+    expect(s.notes.view(s.m.id)).toMatchObject({ status: 'failed', enhanced: 'Concurrent edit.', edited: true })
+    expect(s.notes.retryDrafts(s.m.id)).toBe(true)
+    expect(s.store.notes(s.m.id).enhanced).toBe('Concurrent edit.')
+  })
+
+  it('keeps the saved summary when the full rewrite after a failed retry is a refusal', async () => {
+    const replies = ['2', '## Wrong kind', '- First.\n- Second.', '## Summary\n- Sorry, I cannot revise these notes.']
+    const s = setup({ reply: () => replies.shift()! })
+    const enhanced = '## Plan\n- My exact wording.'
+    s.notes.setEnhanced(s.m.id, enhanced)
+    s.store.setWrittenWith(s.m.id, 'original')
+    await s.notes.writeAgain(s.m.id, 'Shorten the plan')
+    expect(s.prompts).toHaveLength(4)
+    expect(s.notes.view(s.m.id)).toMatchObject({ status: 'failed', draft: '', enhanced, edited: true })
+    expect(s.store.notes(s.m.id)).toMatchObject({ enhanced, edited: true })
+    expect(s.store.writtenWith(s.m.id)).toBe('original')
+  })
+
+  it('can revise a summary when it is the only meeting text left', async () => {
+    const replies = ['ALL', '- Final review on Tuesday.']
+    const s = setup({ reply: () => replies.shift()! })
+    s.store.deleteSegments(s.store.segments(s.m.id).map(x => x.id))
+    s.store.setNotes(s.m.id, { mine: '', enhanced: 'The final review is on Tuesday.' })
+    await s.notes.writeAgain(s.m.id, 'As bullets')
+    expect(s.prompts[0]).toContain('The final review is on Tuesday.')
+    expect(s.store.notes(s.m.id).enhanced).toBe('- Final review on Tuesday.')
   })
 
   it('keeps a rewrite note only in its queued job, never the next regeneration or saved notes', async () => {
@@ -974,9 +1069,12 @@ it('a title-only refresh follows the retained summary language when a default is
 
 
 it('combines the current summary language with a one-time rewrite note', async () => {
-  const s = setup({ summaryLanguage: () => 'fr', reply: '## Plan\n- **You:** Send the plan.' })
+  const replies = ['ALL', '## Plan\n- Enviar el plan.']
+  const s = setup({ summaryLanguage: () => 'fr', reply: prompt => prompt.includes('"in Spanish"')
+    ? replies.shift()! : '## Plan\n- **You:** Send the plan.' })
   s.stop(); s.transcribed(); await s.notes.written(s.m.id)
   await s.notes.writeAgain(s.m.id, 'in Spanish')
+  expect(s.store.notes(s.m.id).enhanced).toBe('## Plan\n- Enviar el plan.')
   expect(s.prompts.at(-1)).toContain('By default, write in French')
   expect(s.prompts.at(-1)).toContain('"in Spanish"')
   expect(s.prompts.at(-1)).toContain('take precedence over the defaults above')
