@@ -1062,7 +1062,8 @@ it('jumps a mounted agenda to the day and week, closes details, and keeps arrows
   cleanup?.()
 })
 
-it.each(['dark', 'mode'])('executes the ranked result when Enter beats a slow search for %s', async term => {
+// "planning" matches only the meeting ("mode" now also finds Settings → Models)
+it.each(['dark', 'planning'])('executes the ranked result when Enter beats a slow search for %s', async term => {
   vi.useFakeTimers()
   vi.stubGlobal('document', { activeElement: null })
   vi.stubGlobal('HTMLButtonElement', class {})
@@ -2379,14 +2380,14 @@ it.each([false, true])('keeps Copy on the current answer without revealing older
     turns: [1, 2, 3].map(id => ({ id, question: 'What changed?', answer: 'The release is ready.', status: 'done', sources: [], createdAt: id })) }
   const render = renderer(() => AskConversation({ id: initial.id, initial, panel, onSelect() {}, onDeleted() {}, onSource() {} }))
   const turns = () => find(render(), 'ask-thread-content').props.children[0] as ReactElement<any>[]
-  expect(turns().map(turn => turn.props.showCopy)).toEqual([false, false, true])
+  expect(turns().map(turn => !!turn.props['data-show-copy'])).toEqual([false, false, true])
   initial.turns[2].status = 'answering'
-  expect(turns().map(turn => turn.props.showCopy)).toEqual([false, false, true])
+  expect(turns().map(turn => !!turn.props['data-show-copy'])).toEqual([false, false, true])
   initial.turns[2].status = 'waiting'
-  expect(turns().map(turn => turn.props.showCopy)).toEqual([false, false, true])
+  expect(turns().map(turn => !!turn.props['data-show-copy'])).toEqual([false, false, true])
   initial.turns[2].status = 'failed'
   initial.turns[2].answer = ''
-  expect(turns().map(turn => turn.props.showCopy)).toEqual([false, false, true])
+  expect(turns().map(turn => !!turn.props['data-show-copy'])).toEqual([false, false, true])
 })
 
 it('hands the same shell from the Mac launch to a read error, checking and the ready workspace', async () => {
@@ -3299,7 +3300,7 @@ it.each(['recording', 'dictation'] as const)('opens the old %s dictionary addres
   expect(sectionFor(focus)).toBe('dictionary')
   expect(detailFor(focus)).toBeUndefined()
   expect(find(renderer(() => Settings({ focus }))(), 'settings-page-dictionary').props.hidden).toBe(false)
-  expect(settingsGroups[1].sections).toEqual(['recording', 'dictionary', 'dictation'])
+  expect(settingsGroups[1].sections).toEqual(['recording', 'dictionary', 'dictation', 'models'])
   expect(settingsDetail('general/dictionary')).toBeUndefined()
   expect(isAppRoute('/settings/recording/dictionary/extra')).toBe(false)
 })

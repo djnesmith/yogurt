@@ -20,6 +20,12 @@ function icon(name: string, nodes: IconNode[], strokeWidth = ICON_STROKE_WIDTH) 
   }
 }
 
+export const AiChip = icon('AiChip', [
+  ['path', { d: 'M13 20H11C7.70017 20 6.05025 20 5.02513 18.9749C4 17.9497 4 16.2998 4 13V11C4 7.70017 4 6.05025 5.02513 5.02513C6.05025 4 7.70017 4 11 4H13C16.2998 4 17.9497 4 18.9749 5.02513C20 6.05025 20 7.70017 20 11V13C20 16.2998 20 17.9497 18.9749 18.9749C17.9497 20 16.2998 20 13 20Z', key: '0' }],
+  ['path', { d: 'M22 9.00003L20 9.00003M4 9.00003L2 9.00003M20 15L22 15M4 15H2M9 2L9 4M9 20L9 22M15 4L15 2M15 20L15 22', key: '1' }],
+  ['path', { d: 'M12 9.8125V12M12 12V14.1875M12 12H10.25M12 12H13.75M15.5 12L13.9818 11.4939C13.2851 11.2617 12.7383 10.7149 12.5061 10.0182L12 8.5L11.4939 10.0182C11.2617 10.7149 10.7149 11.2617 10.0182 11.4939L8.5 12L10.0182 12.5061C10.7149 12.7383 11.2617 13.2851 11.4939 13.9818L12 15.5L12.5061 13.9818C12.7383 13.2851 13.2851 12.7383 13.9818 12.5061L15.5 12Z', key: '2' }],
+])
+
 export const ArrowDown = icon('ArrowDown', [
   ['path', { d: 'M12 18.502V5.00195', key: '0' }],
   ['path', { d: 'M18 13.002C18 13.002 13.5811 19.0019 12 19.002C10.4188 19.002 6 13.002 6 13.002', key: '1' }],
@@ -308,7 +314,17 @@ export const ListOrdered = icon('ListOrdered', [
   ['path', { d: 'M2.99609 9H4.49609M4.49609 9H5.99609M4.49609 9V4C4.49609 3.5286 4.49609 3.29289 4.34965 3.14645C4.2032 3 3.9675 3 3.49609 3H2.99609', key: '4' }],
 ])
 
-export const Loader = icon("Loader", [["path",{"d":"M12 3V6","stroke":"currentColor","strokeLinecap":"round","key":"0"}],["path",{"d":"M12 18V21","stroke":"currentColor","strokeLinecap":"round","key":"1"}],["path",{"d":"M21 12L18 12","stroke":"currentColor","strokeLinecap":"round","key":"2"}],["path",{"d":"M6 12L3 12","stroke":"currentColor","strokeLinecap":"round","key":"3"}],["path",{"d":"M18.3635 5.63672L16.2422 7.75804","stroke":"currentColor","strokeLinecap":"round","key":"4"}],["path",{"d":"M7.75804 16.2422L5.63672 18.3635","stroke":"currentColor","strokeLinecap":"round","key":"5"}],["path",{"d":"M18.3635 18.3635L16.2422 16.2422","stroke":"currentColor","strokeLinecap":"round","key":"6"}],["path",{"d":"M7.75804 7.75804L5.63672 5.63672","stroke":"currentColor","strokeLinecap":"round","key":"7"}]])
+// The top spoke leads and the rest fade behind it, clockwise from the top. It turns one spoke at a time.
+export const Loader = icon('Loader', [
+  ['path', { d: 'M12 3V6', opacity: 1, key: '0' }],
+  ['path', { d: 'M18.3635 5.63672L16.2422 7.75804', opacity: .22, key: '1' }],
+  ['path', { d: 'M21 12L18 12', opacity: .27, key: '2' }],
+  ['path', { d: 'M18.3635 18.3635L16.2422 16.2422', opacity: .34, key: '3' }],
+  ['path', { d: 'M12 18V21', opacity: .44, key: '4' }],
+  ['path', { d: 'M7.75804 16.2422L5.63672 18.3635', opacity: .56, key: '5' }],
+  ['path', { d: 'M6 12L3 12', opacity: .7, key: '6' }],
+  ['path', { d: 'M7.75804 7.75804L5.63672 5.63672', opacity: .85, key: '7' }],
+])
 
 export const LoaderCircle = icon('LoaderCircle', [
   ['path', { d: 'M21.9961 12C21.9961 17.5228 17.5189 22 11.9961 22C6.47325 22 1.99609 17.5228 1.99609 12C1.99609 6.47715 6.47325 2 11.9961 2', key: '0' }],
