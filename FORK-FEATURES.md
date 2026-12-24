@@ -3,7 +3,7 @@ Read this before merging upstream. Every item must still work after the merge.
 # Fork features
 
 What the `djnesmith` branch changes in `FrigadeHQ/yogurt`. Last synced with upstream
-`c5d0f773` (`v0.3.124` + 5 commits, merged 2026-12-23). Merge upstream in, never rebase. The list comes from `git log upstream/main..djnesmith`.
+`4fcefa2f` (`v0.3.124` + 8 commits, merged 2026-12-24). Merge upstream in, never rebase. The list comes from `git log upstream/main..djnesmith`.
 Every new fork change adds its entry here in the same commit.
 
 No app source changes: signing and the updater are set by build commands, `.gitignore` gains one line (section 3), and the iPhone project signs with David's team (section 4).
