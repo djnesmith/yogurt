@@ -173,10 +173,18 @@ describe('backup merge', () => {
     expect(meetingTables(s.db).map((t) => t.table).sort()).toEqual(['chat_turns', 'folder_meetings', 'library_chunks', 'library_sources', 'notes', 'recording_speakers', 'segments', 'transcription_drafts'])
     // a new table that is not tied to a meeting would be left out of backups: decide what a backup does with it, then list it here
     const all = (s.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%_fts%'").all() as Array<{ name: string }>).map((r) => r.name)
-    expect(all.filter((t) => t !== 'meetings' && !meetingTables(s.db).some((m) => m.table === t)).sort()).toEqual(['companion_changes', 'companion_devices', 'companion_meta', 'conversation_turns', 'conversations', 'folders', 'meeting_shares', 'own_emails', 'people'])
+    expect(all.filter((t) => t !== 'meetings' && !meetingTables(s.db).some((m) => m.table === t)).sort()).toEqual(['companion_changes', 'companion_devices', 'companion_meta', 'conversation_turns', 'conversations', 'folders', 'meeting_shares', 'own_emails', 'people', 'series_templates'])
     // The companion's tables are this Mac's own (its paired phone, what that phone has fetched): never carried.
-    // Own addresses merge by email, like the people records. The remaining tables are carried on their own: a conversation and every turn of it, and folders (test/folders.test.ts)
+    // Own addresses merge by email, like the people records, and picked summary templates by calendar series. The remaining tables are carried on their own: a conversation and every turn of it, and folders (test/folders.test.ts)
     expect(carriedTables(s.db)).toEqual([{ table: 'conversations', column: 'id' }, { table: 'conversation_turns', column: 'conversation_id' }, { table: 'folders', column: 'id' }])
+  })
+
+  it('brings the summary templates picked for a series, and keeps one picked here', () => {
+    const from = fresh(), into = fresh()
+    from.keepSeriesTemplate('CAL:A', 'retro'); from.keepSeriesTemplate('CAL:B', 'sales')
+    into.keepSeriesTemplate('CAL:B', 'standup')
+    mergeBackup(into.db, from.db)
+    expect(['CAL:A', 'CAL:B'].map((x) => into.seriesTemplate(x))).toEqual(['retro', 'standup'])
   })
 
   it('brings the chats across meetings that are not here, with their turns and sources, and never changes one that is', () => {
@@ -211,6 +219,25 @@ describe('backup manifest', () => {
 
 // real files and zips: a full zip of recordings took 23 s on CI's Windows runner
 describe('backup file', { timeout: 60_000 }, () => {
+  it('keeps a cancelled recording out of backups while preserving the written note', async () => {
+    const s = fresh(), restored = fresh(), out = join(tmp(), 'backup.zip'), meetingsDir = tmp()
+    const m = s.createMeeting({ ...base, title: 'Review', state: 'recording', startedAt: 1000, endedAt: null })
+    s.setNotes(m.id, { mine: 'Keep my draft' })
+    s.addSegments([{ meetingId: m.id, track: 'me', startMs: 0, endMs: 10, text: 'Discard me', speaker: null }])
+    s.discardRecording(m, 500)
+    expect(s.markInterrupted()).toBe(0)
+    const save = () => exportBackup({ db: s.db, meetingsDir, out, appVersion: '1' })
+    await expect(save()).rejects.toThrow('Recording discard still in progress')
+    expect(existsSync(out)).toBe(false)
+    s.finishDiscard(m.id, 500, false)
+    await save()
+    expect(await importBackup({ db: restored.db, meetingsDir: tmp(), zip: out })).toMatchObject({ ok: true, added: 1 })
+    expect(restored.meeting(m.id)).toMatchObject({ state: 'prepared', startedAt: 500 })
+    expect(restored.notes(m.id).mine).toBe('Keep my draft')
+    expect(restored.hasRecordingData(m.id)).toBe(false)
+    expect(restored.pendingDiscards()).toEqual([])
+  })
+
   it('reports an import preparation failure as a failure result, without adding meetings', async () => {
     const s = fresh()
     vi.mocked(mkdtemp).mockRejectedValueOnce(new Error('ENOSPC'))
@@ -288,6 +315,12 @@ describe('backup file', { timeout: 60_000 }, () => {
     await exportBackup({ db: fresh().db, meetingsDir: tmp(), out, appVersion: '1', showRecordingPill })
     const result = await importBackup({ db: fresh().db, meetingsDir: tmp(), zip: out })
     expect(result).toEqual({ ok: true, added: 0, skipped: 0, showRecordingPill })
+  })
+
+  it('takes the summary templates along, as they are saved', async () => {
+    const out = join(tmp(), 'backup.zip'), summaryTemplates = [{ id: 'sales', deleted: true as const }, { id: 'board', name: 'Board', text: 'Votes.' }]
+    await exportBackup({ db: fresh().db, meetingsDir: tmp(), out, appVersion: '1', summaryTemplates })
+    expect(await importBackup({ db: fresh().db, meetingsDir: tmp(), zip: out })).toEqual({ ok: true, added: 0, skipped: 0, summaryTemplates })
   })
 
   it('successfully replaces the same backup path with a complete, importable archive', async () => {

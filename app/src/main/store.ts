@@ -2,6 +2,7 @@ import { segmentSpeaker, speakerName } from './speakerName'
 import type { CallSample } from './callNames/attribute'
 import type { TranscriptionState } from '../shared/transcription'
 import { isSpoken, type Spoken } from '../shared/spoken'
+import { isTemplateId, type TemplateId } from '../shared/summaryTemplates'
 import { eventIds, matchesEvent, type CalEvent } from './calendar'
 import { matchSearchPeople, uniqueSearchPeople } from '../shared/searchPeople'
 import { labelWords, oneEdit, parseSearchQuery, searchWords, shortTitleQuery, type SearchOptions } from '../shared/searchQuery'
@@ -53,6 +54,10 @@ export type Meeting = {
   /** This recording is transcribed from its saved audio rather than live. */
   transcriptionDeferred?: boolean
   summaryManual?: boolean
+  /** the template picked by hand for its summary, here or in an earlier meeting of the series */
+  summaryTemplate?: TemplateId
+  /** the one the AI chose for it, which the summary is written in while none is picked by hand */
+  suggestedTemplate?: TemplateId
   /** Stop holds an automatic summary until the person continues the transcript. */
   summaryOnContinue?: boolean
   transcriptionState?: TranscriptionState | null
@@ -74,6 +79,8 @@ export type Notes = { mine: string; enhanced: string | null; edited: boolean }
 
 const toMeeting = (r: Row): Meeting => ({
   ...(r.summary_manual ? { summaryManual: true } : {}),
+  ...(isTemplateId(r.summary_template) ? { summaryTemplate: r.summary_template } : {}),
+  ...(isTemplateId(r.suggested_template) ? { suggestedTemplate: r.suggested_template } : {}),
   ...(r.summary_on_continue ? { summaryOnContinue: true } : {}),
   ...(r.transcription_state ? { transcriptionState: r.transcription_state as TranscriptionState } : {}),
   ...(r.transcription_again ? { transcriptionAgain: true } : {}),
@@ -303,6 +310,8 @@ export class Store {
       PRAGMA journal_mode = WAL;
       PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS own_emails (email TEXT PRIMARY KEY);
+      -- The summary template last picked by hand in a repeating calendar event (calendarIdentity.ts seriesOf).
+      CREATE TABLE IF NOT EXISTS series_templates (series TEXT PRIMARY KEY, template TEXT NOT NULL);
       -- Kept after meeting deletion so its owner can still stop sharing. Credentials are sealed by safeStorage.
       CREATE TABLE IF NOT EXISTS meeting_shares (id TEXT PRIMARY KEY, meeting_id TEXT NOT NULL, payload TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS meeting_shares_meeting ON meeting_shares(meeting_id);
@@ -366,6 +375,9 @@ export class Store {
     for (const [name, type] of [['suggested_folder_id', 'TEXT'], ['suggestion_state', 'TEXT'], ['suggestion_confidence', 'REAL'], ['suggestion_attempt', 'TEXT']]) {
       if (!meetingCols.includes(name)) this.db.exec(`ALTER TABLE meetings ADD COLUMN ${name} ${type}`)
     }
+    // A cancellation can outlive the capture process. Tie it to this particular start of the note.
+    if (!meetingCols.includes('discard_started_at')) this.db.exec('ALTER TABLE meetings ADD COLUMN discard_started_at INTEGER')
+    if (!meetingCols.includes('discard_prepared_at')) this.db.exec('ALTER TABLE meetings ADD COLUMN discard_prepared_at INTEGER')
     if (!meetingCols.includes('prepared_event_end')) this.db.exec('ALTER TABLE meetings ADD COLUMN prepared_event_end INTEGER')
     if (!meetingCols.includes('last_opened_at')) this.db.exec('ALTER TABLE meetings ADD COLUMN last_opened_at INTEGER')
     if (!meetingCols.includes('speaker_order')) this.db.exec("ALTER TABLE meetings ADD COLUMN speaker_order TEXT NOT NULL DEFAULT '[]'")
@@ -382,6 +394,8 @@ export class Store {
     this.db.exec('CREATE TABLE IF NOT EXISTS recording_speakers (meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE, samples TEXT NOT NULL)')
     this.db.exec('CREATE TABLE IF NOT EXISTS transcription_drafts (meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE, payload TEXT NOT NULL)')
     if (!meetingCols.includes('summary_manual')) this.db.exec('ALTER TABLE meetings ADD COLUMN summary_manual INTEGER NOT NULL DEFAULT 0')
+    if (!meetingCols.includes('summary_template')) this.db.exec('ALTER TABLE meetings ADD COLUMN summary_template TEXT')
+    if (!meetingCols.includes('suggested_template')) this.db.exec('ALTER TABLE meetings ADD COLUMN suggested_template TEXT')
     if (!meetingCols.includes('summary_on_continue')) this.db.exec('ALTER TABLE meetings ADD COLUMN summary_on_continue INTEGER NOT NULL DEFAULT 0')
     if (!meetingCols.includes('transcription_deferred')) this.db.exec('ALTER TABLE meetings ADD COLUMN transcription_deferred INTEGER NOT NULL DEFAULT 0')
     if (!meetingCols.includes('transcription_pending')) this.db.exec('ALTER TABLE meetings ADD COLUMN transcription_pending INTEGER NOT NULL DEFAULT 0')
@@ -507,6 +521,13 @@ export class Store {
     const email = normalizedEmail(value)
     return !!email && this.db.prepare('INSERT OR IGNORE INTO own_emails (email) VALUES (?)').run(email).changes > 0
   }
+  seriesTemplate(series: string): TemplateId | undefined {
+    const r = this.db.prepare('SELECT template FROM series_templates WHERE series = ?').get(series) as Row | undefined
+    return isTemplateId(r?.template) ? r.template : undefined
+  }
+  keepSeriesTemplate(series: string, template: TemplateId) {
+    this.db.prepare('INSERT INTO series_templates (series, template) VALUES (?, ?) ON CONFLICT(series) DO UPDATE SET template = excluded.template').run(series, template)
+  }
   close() { this.db.close() }
 
   writeAtomically<T>(write: () => T): T {
@@ -539,7 +560,7 @@ export class Store {
     if (patch.attendees) patch = { ...patch, attendees: this.mergeNames(id, patch.attendees, patch.ownEmail) }
     if (patch.ownEmail) this.rememberOwnEmail(patch.ownEmail)
     if (patch.attendees) rememberPeople(this.db, patch.attendees)
-    const col: Record<string, string> = { title: 'title', startedAt: 'started_at', endedAt: 'ended_at', eventId: 'event_id', eventStartedAt: 'event_started_at', eventEndedAt: 'event_ended_at', eventTitle: 'event_title', eventCalendarName: 'event_calendar_name', eventCalendarSource: 'event_calendar_source', ownEmail: 'own_email', app: 'app', attendees: 'attendees', keepAttendees: 'keep_attendees', state: 'state', language: 'language', titleSource: 'title_source', durationMs: 'duration_ms', transcriptionPending: 'transcription_pending', transcriptionDeferred: 'transcription_deferred', summaryManual: 'summary_manual', summaryOnContinue: 'summary_on_continue', transcriptionState: 'transcription_state', transcriptionAgain: 'transcription_again', transcriptionSpoken: 'transcription_spoken', sourceId: 'source_id' }
+    const col: Record<string, string> = { title: 'title', startedAt: 'started_at', endedAt: 'ended_at', eventId: 'event_id', eventStartedAt: 'event_started_at', eventEndedAt: 'event_ended_at', eventTitle: 'event_title', eventCalendarName: 'event_calendar_name', eventCalendarSource: 'event_calendar_source', ownEmail: 'own_email', app: 'app', attendees: 'attendees', keepAttendees: 'keep_attendees', state: 'state', language: 'language', titleSource: 'title_source', durationMs: 'duration_ms', transcriptionPending: 'transcription_pending', transcriptionDeferred: 'transcription_deferred', summaryManual: 'summary_manual', summaryTemplate: 'summary_template', suggestedTemplate: 'suggested_template',summaryOnContinue: 'summary_on_continue', transcriptionState: 'transcription_state', transcriptionAgain: 'transcription_again', transcriptionSpoken: 'transcription_spoken', sourceId: 'source_id' }
     const keys = Object.keys(patch).filter((k) => k in col && (patch as Row)[k] !== undefined)
     if (!keys.length) return
     const vals = keys.map(k => {
@@ -602,6 +623,43 @@ export class Store {
     }
     return removed
   }
+  /** A prepared note with a previous capture must never enter the discard path. */
+  hasRecordingData(id: string): boolean {
+    return !!this.db.prepare(`SELECT 1 WHERE EXISTS (SELECT 1 FROM segments WHERE meeting_id = ?)
+      OR EXISTS (SELECT 1 FROM recording_speakers WHERE meeting_id = ?)
+      OR EXISTS (SELECT 1 FROM transcription_drafts WHERE meeting_id = ?)`).get(id, id, id)
+  }
+  /** Keep the cancellation across a quit while capture is still flushing its files. */
+  discardRecording(m: Meeting, preparedAt: number | null) {
+    this.db.prepare(`UPDATE meetings SET discard_started_at = started_at, discard_prepared_at = ?
+      WHERE id = ? AND started_at = ? AND state = 'recording'`).run(preparedAt, m.id, m.startedAt)
+  }
+  pendingDiscards() {
+    return this.db.prepare(`SELECT id, discard_prepared_at FROM meetings
+      WHERE state = 'recording' AND discard_started_at = started_at`).all()
+      .map(r => ({ id: String(r.id), preparedAt: r.discard_prepared_at == null ? null : Number(r.discard_prepared_at) }))
+  }
+  /** Only for a fresh capture with no earlier audio or transcript, after all writers have settled. */
+  finishDiscard(id: string, preparedAt: number | null, open: boolean) {
+    this.writeAtomically(() => {
+      this.db.prepare('DELETE FROM segments WHERE meeting_id = ?').run(id)
+      this.clearRecordingSpeakers(id)
+      this.clearTranscriptionState(id)
+      // Even an opened, apparently empty note may have an unsaved draft in the editor.
+      if (preparedAt == null && !open) {
+        this.db.prepare(`DELETE FROM meetings WHERE id = ? AND last_opened_at IS NULL AND title_source != 'user'
+          AND keep_attendees = 0 AND summary_template IS NULL AND trashed_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM notes WHERE meeting_id = meetings.id)
+          AND NOT EXISTS (SELECT 1 FROM chat_turns WHERE meeting_id = meetings.id)
+          AND NOT EXISTS (SELECT 1 FROM folder_meetings WHERE meeting_id = meetings.id)
+          AND NOT EXISTS (SELECT 1 FROM meeting_shares WHERE meeting_id = meetings.id)`).run(id)
+      }
+      this.updateMeeting(id, { state: 'prepared', startedAt: preparedAt ?? undefined, app: null, endedAt: null,
+        language: null, transcriptionDeferred: false, transcriptionPending: false, transcriptionState: null, summaryManual: false })
+      this.db.prepare('UPDATE meetings SET discard_started_at = NULL, discard_prepared_at = NULL WHERE id = ?').run(id)
+    })
+  }
+
   deleteMeeting(id: string) { this.db.prepare('DELETE FROM meetings WHERE id = ?').run(id) }
   /**
    * Moved to the Trash: everything of it stays (lines, notes, audio, its places in folders) so a restore puts it back
@@ -1206,7 +1264,7 @@ export class Store {
    * written (lastHeard), else the end of its last line, else now.
    */
   markInterrupted(now = Date.now(), lastHeard: (id: string) => number | null = () => null): number {
-    const cut = this.db.prepare("SELECT id, started_at, (SELECT MAX(end_ms) FROM segments s WHERE s.meeting_id = meetings.id) AS last_ms FROM meetings WHERE state = 'recording' AND ended_at IS NULL").all() as Row[]
+    const cut = this.db.prepare("SELECT id, started_at, (SELECT MAX(end_ms) FROM segments s WHERE s.meeting_id = meetings.id) AS last_ms FROM meetings WHERE state = 'recording' AND ended_at IS NULL AND discard_started_at IS NOT started_at").all() as Row[]
     const end = this.db.prepare('UPDATE meetings SET ended_at = ? WHERE id = ?')
     for (const r of cut) {
       const started = Number(r.started_at)
@@ -1217,10 +1275,10 @@ export class Store {
     // last week, so its summary waits for the whole of it and the note says Transcribing… from launch. An older
     // cut-off live transcript (lines, no job) is stopped instead, for the person to continue by hand.
     // Either way it then keeps that state; one the person stopped stays stopped.
-    this.db.prepare("UPDATE meetings SET transcription_state = 'queued' WHERE transcription_pending = 1 AND transcription_state IS NULL AND started_at >= ?").run(now - RESUME_WITHIN_MS)
-    this.db.prepare(`UPDATE meetings SET transcription_state = 'stopped' WHERE transcription_pending = 1 AND transcription_state IS NULL AND transcription_deferred = 0
+    this.db.prepare("UPDATE meetings SET transcription_state = 'queued' WHERE transcription_pending = 1 AND transcription_state IS NULL AND discard_started_at IS NOT started_at AND started_at >= ?").run(now - RESUME_WITHIN_MS)
+    this.db.prepare(`UPDATE meetings SET transcription_state = 'stopped' WHERE transcription_pending = 1 AND transcription_state IS NULL AND discard_started_at IS NOT started_at AND transcription_deferred = 0
       AND source IS NOT 'audio-file' AND EXISTS (SELECT 1 FROM segments s WHERE s.meeting_id = meetings.id)`).run()
-    return Number(this.db.prepare("UPDATE meetings SET state = 'stopped' WHERE state = 'recording'").run().changes)
+    return Number(this.db.prepare("UPDATE meetings SET state = 'stopped' WHERE state = 'recording' AND discard_started_at IS NOT started_at").run().changes)
   }
 }
 

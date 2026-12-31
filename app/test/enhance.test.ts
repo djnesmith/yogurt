@@ -111,9 +111,9 @@ describe('enhancePrompt: notes that read like a good note-taker wrote them', () 
     for (const x of ['## Next steps', '**', 'by when', 'about 4 minutes', 'Never make anything up', 'small talk', 'most important first', 'side projects']) expect(how).toContain(x)
     // no sections that restate the topics: what it was for and what came of it belong in the topics
     for (const x of ['## Purpose', '## Outcome']) expect(how).not.toContain(x)
-    const shape = how.slice(how.lastIndexOf('## <topic>'))
-    expect(shape.indexOf('## <topic>')).toBe(0)
-    expect(shape.indexOf('## <topic>')).toBeLessThan(shape.indexOf('## Next steps'))
+    const shape = how.slice(how.lastIndexOf('## <section>'))
+    expect(shape.indexOf('## <section>')).toBe(0)
+    expect(shape.indexOf('## <section>')).toBeLessThan(shape.indexOf('## Next steps'))
     expect(how).toMatch(/Next steps[^\n]*only if/)
   })
   it('a meeting in one room, heard on one mic, is said to be several people under "You"', () => {
@@ -480,6 +480,16 @@ describe('enhance', () => {
     expect(part).toHaveBeenCalledOnce()
     expect(chat).toHaveBeenCalledOnce()
     expect(token).not.toHaveBeenCalled()
+  })
+  it('keeps the transcript and a late dictionary mention in a small context', async () => {
+    const jargon = Array.from({ length: 499 }, (_, i) => String(i).padStart(50, 'x')).concat('Quillpad')
+    const prompts: string[] = []
+    await enhance({ meeting, mine: '', segments: [seg('them', 0, 'We use Quillpad for planning.')], language: 'en', words: { title: '', companies: [], names: [], jargon } }, {
+      contextSize: 8192, count: async xs => xs.map(s => Math.ceil(s.length / 3)), chat: async prompt => { prompts.push(prompt); return '## Plan\n- Use Quillpad.' },
+    }, () => {})
+    expect(prompts[0]).toContain('We use Quillpad for planning.')
+    expect(prompts[0]).toContain('These are spelled right: Quillpad, ')
+    expect(prompts[0]).not.toContain(jargon[498])
   })
   it.skipIf(noDictionary)("writes the transcript with the meeting's spellings, and tells the model how to spell them", async () => {
     const prompts: string[] = []

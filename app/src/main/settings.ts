@@ -72,6 +72,8 @@ export type Settings = { theme?: 'light' | 'dark'; language?: string; /** what t
   stopWhenCallEnds?: boolean
   detectMeetingsAutomatically?: boolean
   meetingReminders?: MeetingReminders
+  autoRecordCalls?: boolean
+  notifyAutoRecording?: boolean
   /** a quiet reminder to ask everyone before recording; on unless turned off */
   recordingReminder?: boolean
   liveTranscript?: boolean
@@ -102,6 +104,8 @@ export type Settings = { theme?: 'light' | 'dark'; language?: string; /** what t
   /** names, products and acronyms to spell right in transcripts and notes (shared/jargon.ts) */
   jargon?: string[]
   heardAs?: Array<{ from: string; to: string }>
+  /** Settings → Summary options: the built-in ones that were changed or deleted, and the person's own (shared/summaryTemplates.ts) */
+  summaryTemplates?: import('../shared/summaryTemplates').SavedTemplate[]
   /** Settings → Dictation: off until turned on; the shortcut as an Electron accelerator (shared/dictation.ts) */
   dictation?: { on?: boolean; shortcut?: string; pasteDeferred?: boolean; playSounds?: boolean; pasteAutomatically?: boolean; restoreClipboard?: boolean; muteOthers?: boolean; showWords?: boolean }
   /** the language people speak in meetings: English only unless 'multi' or another language's code (shared/spoken.ts) */
@@ -143,7 +147,8 @@ export const stopsWhenCallEnds = (s: Settings): boolean => s.stopWhenCallEnds !=
 export const meetingRemindersSetting = (s: Settings): MeetingReminders =>
   s.meetingReminders === 'off' || s.meetingReminders === 'on-call' || s.meetingReminders === 'before-calendar'
     ? s.meetingReminders : s.detectMeetingsAutomatically === false ? 'off' : 'on-call'
-export const detectsMeetings = (s: Settings): boolean => meetingRemindersSetting(s) !== 'off'
+export const detectsMeetings = (s: Settings): boolean => s.autoRecordCalls === true || meetingRemindersSetting(s) !== 'off'
+export const advanceReminders = (s: Settings): boolean => s.autoRecordCalls !== true && meetingRemindersSetting(s) === 'before-calendar'
 export const includesRecordingCredit = (s: Settings): boolean => s.includeRecordingCredit !== false
 /** "Tell speakers apart", in Settings → General: on when stored on. A new profile starts with it on
  * (beginReminderOnboarding); a profile from before it left Beta keeps what it had, off unless turned on. */

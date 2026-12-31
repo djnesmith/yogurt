@@ -12,6 +12,7 @@ import type { ContextChip, ContextTarget } from './askContext'
 import type { FolderAppearance } from './folderAppearance'
 import type { LiveWord } from './liveWords'
 import type { RailRow } from './meetingRail'
+import type { Template, TemplateId, TemplateInput, TemplateSaved } from './summaryTemplates'
 import type { Meeting, MeetingCard as StoredMeetingCard, Person, Segment, SnippetPart, Folder } from '../main/store'
 import type { CalEvent, CalendarSource, CalendarStatus } from '../main/calendar'
 /** a connected calendar link, as the window sees it: never its address */
@@ -199,11 +200,24 @@ export type YogurtApi = {
     /** the open note kept its unsaved edits over notes written again for new people */
     keptEdits(meetingId: string): void
     dismissPeopleChange(meetingId: string, membership: string): Promise<void>
-    /** writes the enhanced notes again */
-    writeAgain(meetingId: string, note?: string): Promise<void>
+    /** writes the enhanced notes again, in another template when one is given */
+    writeAgain(meetingId: string, note?: string, template?: TemplateId): Promise<void>
     stop(meetingId: string): Promise<void>
     /** status, the draft as it is written, and the saved notes; returns the way to stop listening */
     onChange(cb: (v: NoteView) => void): () => void
+  }
+  /** Settings → Summary options: the shapes a summary can be written in */
+  templates: {
+    list(): Promise<Template[]>
+    /** a new one when it has no id */
+    save(template: TemplateInput): Promise<TemplateSaved>
+    /** any but General */
+    delete(id: TemplateId): Promise<Template[]>
+    /** a built-in one goes back to how it came */
+    reset(id: TemplateId): Promise<Template[]>
+    /** brings back the built-in ones that were deleted */
+    restoreDefaults(): Promise<Template[]>
+    onChange(cb: (templates: Template[]) => void): () => void
   }
   share: {
     get(meetingId: string): Promise<import('./sharing').ShareView>
@@ -294,8 +308,8 @@ export type YogurtApi = {
     set(on: boolean): Promise<UpdateStatus>
     /** the result arrives through onStatus */
     check(): Promise<void>
-    /** quits, installs the downloaded version and reopens; false while recording or with nothing downloaded */
-    restart(): Promise<boolean>
+    /** A live session or a cancelled quit blocks a restart without an error. */
+    restart(): Promise<boolean | 'blocked'>
     /** hides this version in the title bar until the app restarts; installation is unchanged */
     later(): Promise<void>
     onStatus(fn: (s: UpdateStatus) => void): () => void
@@ -446,9 +460,11 @@ export type YogurtApi = {
   }
   settings: {
     /** myName: what the person is called in meetings (their Mac's full name, macName, when they never changed it) */
+    setAutoRecordCalls(on: boolean): Promise<void>
+    setNotifyAutoRecording(on: boolean): Promise<void>
     setMeetingReminders(value: MeetingReminders): Promise<void>
     setDetectMeetingsAutomatically(on: boolean): Promise<void>
-    get(): Promise<{ meetingReminders: MeetingReminders; detectMeetingsAutomatically: boolean; theme: Theme; openAtLogin: boolean; showInMenuBar: boolean; showNextMeeting: boolean; tellSpeakersApart: boolean; hideWhenSharing: boolean; recordingIndicator: RecordingIndicator; notchAvailable: boolean; /** this Mac has a notch, even while its screen is closed or off */ hasNotch: boolean; appVisibility: AppVisibility; appIcon: AppIcon; /** the language picked; '' follows the Mac */ language: string; /** the language in use */ locale: string; /** the Mac's language, among Yogurt's */ systemLocale: string; myName: string; macName: string; /** a recording stops by itself when its call ends (off: ask first) */ stopWhenCallEnds: boolean; recordingReminder: boolean; liveTranscript: boolean; transcriptionTiming: TranscriptionTiming; summaryTiming: SummaryTiming; /** the notes model was removed in Settings → Models: summaries stay manual */ notesModelRemoved: boolean; includeRecordingCredit: boolean; /** Settings → Beta: which of the things still being worked on are switched on */ beta: Record<import('./beta').BetaKey, boolean>; keepRecordings: boolean; /** personal jargon, spelled as typed */ jargon: string[]; dictionary: import('./dictionary').DictionaryEntry[]; /** the language people speak in meetings */ spoken: import('./spoken').Spoken; /** default summary language; '' follows the meeting */ summaryLanguage: string }>
+    get(): Promise<{ autoRecordCalls: boolean; notifyAutoRecording: boolean; meetingReminders: MeetingReminders; detectMeetingsAutomatically: boolean; theme: Theme; openAtLogin: boolean; showInMenuBar: boolean; showNextMeeting: boolean; tellSpeakersApart: boolean; hideWhenSharing: boolean; recordingIndicator: RecordingIndicator; notchAvailable: boolean; /** this Mac has a notch, even while its screen is closed or off */ hasNotch: boolean; appVisibility: AppVisibility; appIcon: AppIcon; /** the language picked; '' follows the Mac */ language: string; /** the language in use */ locale: string; /** the Mac's language, among Yogurt's */ systemLocale: string; myName: string; macName: string; /** a recording stops by itself when its call ends (off: ask first) */ stopWhenCallEnds: boolean; recordingReminder: boolean; liveTranscript: boolean; transcriptionTiming: TranscriptionTiming; summaryTiming: SummaryTiming; /** the notes model was removed in Settings → Models: summaries stay manual */ notesModelRemoved: boolean; includeRecordingCredit: boolean; /** Settings → Beta: which of the things still being worked on are switched on */ beta: Record<import('./beta').BetaKey, boolean>; keepRecordings: boolean; /** personal jargon, spelled as typed */ jargon: string[]; dictionary: import('./dictionary').DictionaryEntry[]; /** the language people speak in meetings */ spoken: import('./spoken').Spoken; /** default summary language; '' follows the meeting */ summaryLanguage: string }>
     /** blank goes back to the Mac's full name */
     setName(name: string): Promise<void>
     setTheme(v: Theme): Promise<void>
@@ -604,6 +620,8 @@ export type NoteSaveResult = { revision: number; status: 'saved' | 'failed'; ret
 export type SummaryReading = { current: number; parts: { startMs: number; endMs: number; name?: string }[] }
 export type NoteView = {
   meetingId: string; mine: string; enhanced: string | null; edited: boolean; status: NoteStatus; draft: string
+  /** what the summary is written in (or will be; null while the AI has yet to choose), and what the AI chose for it */
+  template?: TemplateId | null; suggestedTemplate?: TemplateId
   /** Input being processed by the loaded model, with ranges once a split is known. */
   reading?: 'transcript' | 'notes' | SummaryReading
   /**
@@ -643,8 +661,9 @@ export type TranscriptPartial = { meetingId: string; track: 'me' | 'them'; start
 export type PromptView =
   | { kind: 'reminder'; key: string; title: string; start: number; end: number }
   | { kind: 'start'; key: string; app: string | null; /** the event's title; empty when there is none */ title: string }
+  | { kind: 'started'; meetingId: string; title: string; remind: boolean }
   | { kind: 'stop'; meetingId: string; title: string }
-export type PromptAction = 'join-record' | 'take-notes' | 'close' | 'stop' | 'keep-going'
+export type PromptAction = 'cancel-recording' | 'join-record' | 'take-notes' | 'close' | 'stop' | 'keep-going'
 
 /** A microphone on this Mac: its Core Audio UID, its name, and whether the Mac uses it now (Auto records with that one) */
 export type MicDevice = { id: string; name: string; isDefault: boolean }
@@ -715,4 +734,4 @@ export type ConversationSummary = { id: string; title: string; updatedAt: number
 /** changes: AI apps may also change meetings, notes and a few settings (off unless turned on) */
 export type McpStatus = { enabled: boolean; changes: boolean; clients: string[]; command: string }
 /** Settings → Updates. available: this build updates itself (not in development or a preview); next: the version found */
-export type UpdateStatus = { version: string; available: boolean; on: boolean; state: 'idle' | 'checking' | 'latest' | 'downloading' | 'ready' | 'error'; next?: string; dismissed?: boolean }
+export type UpdateStatus = { version: string; available: boolean; on: boolean; state: 'idle' | 'checking' | 'latest' | 'downloading' | 'ready' | 'error'; next?: string; dismissed?: boolean; restartBlocked?: 'recording' | 'dictation' }
